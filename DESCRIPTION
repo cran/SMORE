@@ -1,0 +1,36 @@
+Package: SMORE
+Title: Joint Dimension Reduction and Cell Population Discovery on
+        Single-Cell Methylome Data
+Version: 0.2.0
+Authors@R: c(
+    person("Zixi", "Wang",
+           email = "zixi.wang@uth.tmc.edu",
+           role = c("aut", "cre")),
+    person("Jingwen", "Deng",
+           email = "jingwen.deng@uth.tmc.edu",
+           role = "aut")
+     )
+Description: Implements a Bayesian ordinal factor model with
+    a mixture of finite mixtures prior for joint dimension
+    reduction and cell population discovery in single-cell
+    methylation data. The methodology is described in
+    Deng et al. (2026) <doi:10.64898/2026.09.14.751514>.
+    Model inference is performed using Markov chain Monte Carlo
+    algorithms implemented with 'Rcpp' and 'RcppArmadillo'.
+License: MIT + file LICENSE
+Encoding: UTF-8
+LinkingTo: Rcpp, RcppArmadillo
+Imports: aricode, clue, cluster, methods, mclust, R.utils, Rcpp, tibble
+Suggests: dbscan, fastICA, FNN, igraph, knitr, leidenbase, Matrix, NMF,
+        rmarkdown, Rtsne, Seurat, testthat (>= 3.0.0), umap
+Config/roxygen2/version: 8.1.0
+Config/testthat/edition: 3
+URL: https://github.com/JaneDeng28/SMORE
+VignetteBuilder: knitr
+NeedsCompilation: yes
+Packaged: 2026-11-17 09:23:05 UTC; wzxsc
+Author: Zixi Wang [aut, cre],
+  Jingwen Deng [aut]
+Maintainer: Zixi Wang <zixi.wang@uth.tmc.edu>
+Repository: CRAN
+Date/Publication: 2026-12-11 11:12:06 UTC

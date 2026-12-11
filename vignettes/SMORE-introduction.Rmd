@@ -1,0 +1,419 @@
+---
+title: "Introduction to SMORE"
+author: "Zixi Wang"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Introduction to SMORE}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 6,
+  fig.height = 4
+)
+library(SMORE)
+```
+
+# Introduction
+
+SMORE is an R package for joint dimension reduction and cell population
+discovery in single-cell methylation data.
+
+The method models discretized methylation measurements using a Bayesian
+ordinal factor model. Low-dimensional latent factor scores are used to
+represent cells, while a mixture of finite mixtures (MFM) prior is used
+to infer cell population structure.
+
+Posterior inference is performed using Markov chain Monte Carlo (MCMC).
+The computationally intensive components are implemented in C++ through
+Rcpp and RcppArmadillo.
+
+This vignette provides a brief introduction to:
+
+- preparing methylation data,
+- fitting the SMORE model,
+- extracting latent factors and clustering results, and
+- comparing alternative dimension-reduction and clustering methods.
+
+# Input data
+
+The main fitting function, `fit_smore()`, accepts a numeric methylation
+matrix with:
+
+- CpG sites or methylation features in rows,
+- cells in columns, and
+- methylation levels between 0 and 1.
+
+For example, the following matrix contains 20 methylation features
+measured in 8 cells.
+
+```{r example-data}
+set.seed(123)
+
+W <- matrix(
+  runif(20 * 8),
+  nrow = 20,
+  ncol = 8
+)
+
+dim(W)
+```
+
+Before model fitting, continuous methylation measurements are converted
+internally to five ordinal categories using cutoffs at 0.2, 0.4, 0.6,
+and 0.8.
+
+Thus, methylation values are represented by ordinal levels 1 through 5
+during model fitting.
+
+# Fit the SMORE model
+
+The primary function for fitting the model is `fit_smore()`.
+
+The following small example uses only a limited number of MCMC
+iterations so that the vignette can be built quickly.
+
+```{r fit-model}
+fit <- fit_smore(
+  W = W,
+  q = 2,
+  n_iter = 30,
+  n_burn = 10,
+  K_init = 2,
+  K_plus_max = 4,
+  K_sum_max = 20,
+  nu0_add = 2,
+  S0_scale_mult = 1,
+  loglik_every = 1,
+  compute_dahl = TRUE,
+  seed = 123
+)
+```
+
+Here:
+
+- `q` is the latent factor dimension,
+- `n_iter` is the total number of MCMC iterations,
+- `n_burn` is the number of burn-in iterations, and
+- `K_init` is the initial number of clusters used for initialization.
+
+The short MCMC run above is intended only to demonstrate package usage.
+Substantially longer chains and appropriate convergence assessment
+should be used for scientific analyses.
+
+# Posterior clustering summary
+
+The default representative partition is the Dahl least-squares partition,
+computed from all retained allocation draws. It need not be the final draw.
+
+```{r dahl-summary}
+fit$dahl_cluster
+table(fit$dahl_cluster)
+fit$K_plus_prob
+fit$dahl_iteration
+```
+
+The posterior similarity matrix records how often pairs of cells co-cluster:
+
+```{r posterior-similarity}
+fit$psm
+```
+
+# Model output
+
+`fit_smore()` returns a named list containing posterior quantities and
+MCMC summaries.
+
+```{r output-names}
+names(fit)
+```
+
+Several important components are described below.
+
+## Factor loadings
+
+The estimated factor loading matrix is stored in `B`.
+
+```{r loading-dim}
+dim(fit$B)
+```
+
+Rows correspond to methylation features and columns correspond to
+latent factors.
+
+## Latent factor scores
+
+The latent factor scores are stored in `eta`.
+
+```{r eta-dim}
+dim(fit$eta)
+```
+
+Each column corresponds to a cell and each row corresponds to a latent
+factor.
+
+The factor scores provide a low-dimensional representation of the
+single-cell methylation measurements.
+
+## Cluster assignments
+
+The cluster assignments from the final MCMC iteration are stored in
+`xi`.
+
+```{r clusters}
+fit$xi
+table(fit$xi)
+```
+
+The number of occupied clusters in the final iteration is stored in:
+
+```{r nclusters}
+fit$K_plus
+```
+
+Posterior samples of the number of clusters are stored in
+`K_plus_trace`.
+
+```{r cluster-trace}
+table(fit$K_plus_trace[seq_len(fit$n_save)])
+```
+
+Posterior samples of the cell cluster assignments are stored in
+`xi_trace`.
+
+These posterior samples can be used for clustering summaries such as
+posterior similarity matrices and representative partitions.
+
+# Fixed covariance-scale calibration
+
+The model uses $\Sigma_k \sim IW(q+d_0,S_0)$, where `d0 = nu0_add > 1`.
+The mean prior is $\mu_k\mid\Sigma_k \sim N(0,\Sigma_k/\kappa_0)$.
+Defaults are `nu0_add = 2` and `S0_scale_mult = 1`; at these defaults,
+$E(\Sigma_k)=S_0$ conditional on the chosen calibration matrix.
+
+S0 is calibrated once from the pooled within-cluster covariance of the
+initial K-means partition, multiplied by `max(nu0_add - 1, 1) * S0_scale_mult`
+and given a small diagonal adjustment. The full matrix is fixed throughout
+MCMC. If K-means fails or there are no pooled degrees of freedom, the
+fallback is the overall initial factor covariance times
+`max(nu0_add - 1, 1)`, plus a diagonal adjustment. The original fallback
+intentionally does not use `S0_scale_mult`.
+
+This is data-driven plug-in prior calibration. Its dependence on
+initialization means different fits may use different prior matrices.
+They should not automatically be pooled as chains of a common posterior.
+There is no Gamma scale update or scale trace in this version.
+
+```{r s0}
+fit$S0           # fixed full prior scale matrix
+fit$dahl_cluster
+fit$psm
+```
+
+`fit$xi_trace` has cells in rows and retained draws in columns. The Dahl
+partition and PSM use all retained draws. `fit$dahl_index` is its retained
+draw index; `fit$dahl_iteration` is its original MCMC iteration.
+For large datasets, `compute_dahl = FALSE` skips exact Dahl estimation
+while retaining `xi_trace`.
+
+`mu_trace` and `variance_trace` preserve raw sampler labels and matrix
+formats. `mean_trace` and `variance_trace_aligned` are matched to Dahl
+clusters by default and have dimensions reference cluster by factor by draw.
+Supply `true_labels` only for external evaluation: it changes the plotting
+reference and adds `ari_trace`, without changing the MCMC or Dahl estimate.
+Unmatched reference clusters have missing parameter entries.
+
+`loglik_trace` records the conditional ordinal log-likelihood given the
+current loadings, factors, and cutpoints. It is not a marginal likelihood.
+`post_burn_iteration` supplies the horizontal axis for every trace.
+
+```{r occupied-count-trace}
+plot(fit$post_burn_iteration, fit$K_plus_trace, type = "l",
+     xlab = "Iteration", ylab = "Occupied clusters")
+```
+
+# Benchmark methods
+
+SMORE also provides utilities for comparing commonly used
+dimension-reduction and clustering methods.
+
+Available methods can be listed using:
+
+```{r available-methods}
+available_benchmark_methods()
+```
+
+Dimension-reduction methods may include PCA, ICA, NMF, UMAP, and t-SNE,
+while clustering methods may include K-means, hierarchical clustering,
+Gaussian mixture models, DBSCAN, Louvain clustering, and Leiden
+clustering.
+
+Some benchmark methods require optional R packages. If an optional
+package is not installed, that method cannot be used until its
+dependency is installed.
+
+# Benchmark analysis with known labels
+
+When reference cell labels are available,
+`benchmark_with_labels()` can be used to compare dimension-reduction
+and clustering combinations.
+
+To keep this vignette lightweight, the example below uses PCA followed
+by K-means.
+
+First, generate a small labelled data set.
+
+```{r benchmark-data}
+set.seed(123)
+
+n <- 30
+p <- 20
+true_label <- rep(1:3, each = 10)
+
+X <- matrix(
+  rnorm(n * p),
+  nrow = n,
+  ncol = p
+)
+
+X[true_label == 2, 1:5] <- X[true_label == 2, 1:5] + 2
+X[true_label == 3, 1:5] <- X[true_label == 3, 1:5] - 2
+```
+
+In this example, rows represent cells and columns represent features.
+Therefore, `features_in_rows = FALSE`.
+
+```{r labelled-benchmark}
+bench <- benchmark_with_labels(
+  data_mat = X,
+  true_label = true_label,
+  dimension_methods = "PCA",
+  clustering_methods = "Kmeans",
+  kdim = 2,
+  cluster_count = 3,
+  features_in_rows = FALSE
+)
+
+bench
+```
+
+The returned object includes clustering performance measures such as:
+
+- adjusted Rand index (ARI),
+- normalized mutual information (NMI),
+- adjusted mutual information (AMI),
+- Fowlkes-Mallows index (FMI),
+- completeness,
+- homogeneity,
+- cluster accuracy, and
+- computation time.
+
+The cluster assignments are stored as a list-column in the benchmark
+output.
+
+```{r benchmark-clusters}
+bench$cluster_assignment[[1]]
+```
+
+# Benchmark analysis without reference labels
+
+For applications where true cell labels are unavailable,
+`benchmark_without_labels()` can be used.
+
+```{r unlabelled-benchmark}
+bench_unlabelled <- benchmark_without_labels(
+  data_mat = X,
+  cluster_count = 3,
+  dimension_methods = "PCA",
+  clustering_methods = "Kmeans",
+  kdim = 2,
+  features_in_rows = FALSE
+)
+
+bench_unlabelled
+```
+
+Because no reference labels are supplied, external clustering
+performance measures such as ARI and NMI are not calculated.
+
+# Practical considerations
+
+## MCMC length
+
+The short MCMC configuration used in this vignette is intended only
+for demonstrating package functionality.
+
+For scientific analyses, users should increase the number of
+iterations and assess convergence before interpreting posterior
+results.
+
+## Latent dimension
+
+The latent factor dimension `q` should be selected according to the
+scientific application and data structure. Sensitivity analyses using
+multiple values of `q` may be useful.
+
+## Cluster initialization
+
+`K_init` controls the initial clustering configuration. It initializes
+the MCMC algorithm but does not determine the final number of clusters.
+
+The MFM prior allows the number of occupied clusters to change during
+posterior sampling.
+
+## Benchmark dependencies
+
+Some benchmark methods rely on optional packages such as `NMF`,
+`fastICA`, `umap`, `Rtsne`, `dbscan`, `igraph`, or `leidenbase`.
+
+Users only need to install the packages required for the methods they
+intend to use.
+
+# Summary
+
+A typical SMORE analysis follows these steps:
+
+1. Prepare a feature-by-cell methylation matrix with values between 0
+   and 1.
+2. Fit the model using `fit_smore()`.
+3. Examine the latent factor representation and posterior clustering
+   results.
+4. Use benchmark functions when comparison with alternative
+   dimension-reduction and clustering approaches is desired.
+
+For complete descriptions of function arguments, see:
+
+```r
+?fit_smore
+?available_benchmark_methods
+?benchmark_with_labels
+?benchmark_without_labels
+```
+
+## Manuscript notation
+
+| Manuscript | Code | Meaning |
+|---|---|---|
+| q | `q`, `fit$q` | Latent factor dimension |
+| K | `K` inside the V_n sum | Total mixture component count, integrated out |
+| K_+ | `fit$K_plus`, `fit$K_plus_trace` | Occupied cluster count |
+| xi | `fit$xi`, `fit$xi_trace` | Cell cluster allocations |
+| Z | C++ `Z` | Augmented Gaussian measurements |
+| K_init | `K_init` | Initial cluster count |
+| occupied-count cap | `K_plus_max` | Computational occupied-cluster limit |
+| total-count sum limit | `K_sum_max` | Truncation of the sum over total K |
+
+The covariance prior is `IW(q + nu0_add, S0)`, with fixed calibrated S0. Total K and the mixture
+weights are integrated out, so K_plus_trace must not be called a trace
+of total K. B has dimension p by q; eta has dimension q by n.
+
+Old outputs `z_trace`, `z_clust`, `nclust_trace`, `n_clust`,
+`nclust_mode`, and `cluster_count_prob` remain aliases for existing plotting
+scripts. They refer to allocations/counts, not Gaussian Z. `dahl_cluster`
+is preserved and also available as `xi_dahl`. New examples use q. Passing
+the old argument K as dimension or K_max_cluster produces a migration
+warning; supplying both old and new names is an error.
